@@ -24,9 +24,10 @@ export function roomConfig(strategy, extra = {}) {
 export const MESSAGES = ['hello', 'lobby', 'deny', 'view', 'act', 'err']; // 名前は短く
 
 // turnConfig：TURN サーバーの並び（src/net/turn.js）。あれば、直接つながらない回線どうしでも中継を通ってつながる
-export async function openTrystero(code, { strategy = 'nostr', turnConfig = null } = {}) {
+// rtcConfig：線の設定。TURN 優先のときは { iceServers: TURN, iceTransportPolicy: 'relay' }（中継だけでつなぐ。chooseLink が作る）
+export async function openTrystero(code, { strategy = 'nostr', turnConfig = null, rtcConfig = null } = {}) {
   const mod = await import(`${TRYSTERO}/${strategy}/+esm`);
-  const room = mod.joinRoom(roomConfig(strategy, { password: code, ...(turnConfig ? { turnConfig } : {}) }), `room-${code}`);
+  const room = mod.joinRoom(roomConfig(strategy, { password: code, ...(turnConfig ? { turnConfig } : {}), ...(rtcConfig ? { rtcConfig } : {}) }), `room-${code}`);
   const handlers = {};
   const actions = {};
   for (const name of MESSAGES) {

@@ -7,7 +7,7 @@ import { GOALS, GOAL_POINTS } from '../core/goals.js';
 import { stageLinesHtml, costText, COLOR_JA, ROLE_JA, GROWTH_JA, stars, setExplain } from './describe.js';
 import { GameHost, HostRoom, GuestClient } from '../net/session.js';
 import { openTrystero } from '../net/trystero.js';
-import { turnServers } from '../net/turn.js';
+import { chooseLink, linkText } from '../net/turn.js';
 import { APP_VERSION } from '../version.js';
 import { filterHtml, listHtml, allState, toggleFilter, leftCounts } from './cardlist.js';
 import { installMemo } from './memo.js';
@@ -155,13 +155,18 @@ function startSolo({ name, n, rounds, seed, ids }) {
 
 const versionsOf = (ids) => Object.fromEntries(expansions.filter((e) => ids.includes(e.meta.id)).map((e) => [e.meta.id, e.meta.version]));
 
+// TURN 優先（人の判断 2026-11-30）：Metered の TURN が使えるなら中継だけで、使えなければ TURN なしでつなぐ
+const openNet = (code, link) => openTrystero(code, { strategy: STRATEGY, ...(link.rtcConfig ? { rtcConfig: link.rtcConfig } : {}) });
+
 async function openRoom({ name, code, n = 3, rounds = 8, ids = expansions.map((e) => e.meta.id) }) {
-  busy = 'つないでいます…';
+  busy = 'つないでいます…（TURN の中継が使えるか確かめています）';
   renderSetup();
   try {
-    const net = await openTrystero(code, { strategy: STRATEGY, turnConfig: await turnServers() });
+    const link = await chooseLink();
+    const net = await openNet(code, link);
     room = new HostRoom(net, { name, count: n, rounds, expansions: ids, versions: versionsOf(ids), makeCatalog });
     room.code = code;
+    room.link = link;
     room.onChange(render);
     busy = '';
     screen = 'lobby';
@@ -172,15 +177,27 @@ async function openRoom({ name, code, n = 3, rounds = 8, ids = expansions.map((e
   }
 }
 
-async function joinRoom({ name, code }) {
-  busy = 'つないでいます…';
-  renderSetup();
+// retry：TURN の中継でホストが見つからなかったので、TURN なしでつなぎ直す
+async function joinRoom({ name, code, retry = false }) {
+  if (!retry) {
+    busy = 'つないでいます…（TURN の中継が使えるか確かめています）';
+    renderSetup();
+  }
   try {
-    const net = await openTrystero(code, { strategy: STRATEGY, turnConfig: await turnServers() });
+    const link = retry ? { via: 'direct', reason: 'peer' } : await chooseLink();
+    const net = await openNet(code, link);
     const guest = new GuestClient(net, { name, token: myToken() });
     guest.code = code;
+    guest.link = link;
     guest.since = Date.now();
     setTimeout(() => { if (room === guest && screen === 'lobby' && !guest.lobbyInfo) render(); }, SLOW_MS + 100);
+    if (link.via === 'turn') {
+      setTimeout(() => {
+        if (room !== guest || screen !== 'lobby' || guest.lobbyInfo || guest.problem) return;
+        guest.net.leave();
+        joinRoom({ name, code, retry: true });
+      }, TURN_WAIT_MS);
+    }
     room = guest;
     guest.onChange(() => {
       const info = guest.lobbyInfo;
@@ -207,6 +224,8 @@ async function joinRoom({ name, code }) {
 
 // ホストが見つからないまま、これだけたったら「直接つながらない回線かも」と出す（#11：つながるまで1分ほどかかることがあるので2分）
 const SLOW_MS = 120000;
+// TURN の中継でつないで、これだけたってもホストが見つからなければ、TURN なしでつなぎ直す
+const TURN_WAIT_MS = 90000;
 
 // ホストだけが部屋の中でゲームセットを選ぶ（#9）。入った人には上の1行（人数・ラウンド・世界）で見える
 function roomSettingsHtml(info) {
@@ -226,6 +245,7 @@ function renderLobby() {
   app.innerHTML = `
   <main class="setup">
     <h1>部屋：<span class="code">${esc(room.code)}</span></h1>
+    ${room.link ? `<p class="muted">${esc(linkText(room.link))}</p>` : ''}
     ${room.problem ? `<p class="error">${esc(room.problem)}</p>` : ''}
     ${info ? `<p>${info.count}人・${info.rounds}ラウンド・世界：${info.expansions.map(worldName).join('・')}</p>
       <ol class="seats">${seats.map((s, i) => `<li>${s ? esc(s) : '<span class="muted">（空き → 始めると CPU）</span>'}${i === 0 ? '（ホスト）' : ''}</li>`).join('')}</ol>`
