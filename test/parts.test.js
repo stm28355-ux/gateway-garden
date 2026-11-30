@@ -249,3 +249,37 @@ test('同じカード：隣の同じカードごとに', () => {
   assert.equal(pl.mana.yellow - before.yellow, 4); // 端は1枚ずつ、真ん中は2枚
   assert.deepEqual(stageLines(cat3.cards['parts-aa-3'], 0), ['開花：隣の同じカードごとに産出1（黄）']);
 });
+
+// ---- 開花の呼応（0.20.1 で直した：庭の全カードを1つのつながりに入れていたので、開花の呼応がどのカードも動かせなかった）----
+const trExp = {
+  meta: { id: 'parts-tr', name: '部品の試し4', version: '0.1.0', authors: ['test'] },
+  cards: [
+    card(1, 'white', 'generate', [[{ when: 'activate', do: 'gain', color: 'white', amount: 1 }], [], []]),
+    card(2, 'white', 'chain', [[{ when: 'activate', do: 'trigger', area: 'adjacent' }], [], []]),
+  ].map((c) => ({ ...c, id: c.id.replace('parts-test', 'parts-tr') })),
+};
+const cat4 = buildCatalog([base, trExp]);
+function whiteAfterDone(cards) {
+  const st = createGame(cat4, { players: [{ name: 'A' }, { name: 'B' }], seed: 7, firstPlayer: 0 });
+  st.phase = 'react';
+  st.players[0].status = 'acting';
+  st.players[0].pending = [];
+  let uid = 6000;
+  for (const [cell, id] of cards) st.players[0].garden[cell] = { uid: uid++, id, stage: 1 };
+  const before = st.players[0].mana.white;
+  applyMut(cat4, st, { type: 'done', player: 0 });
+  return st.players[0].mana.white - before;
+}
+
+test('開花の呼応：先に開花したカードも、後に開花するカードも、隣ならもう1回開花する', () => {
+  assert.deepEqual(validateExpansion('parts-tr', trExp.meta, trExp.cards), []);
+  assert.equal(whiteAfterDone([[1, 'parts-tr-1']]), 1);
+  assert.equal(whiteAfterDone([[1, 'parts-tr-1'], [4, 'parts-tr-2']]), 2, '産出のカードが先に開花');
+  assert.equal(whiteAfterDone([[4, 'parts-tr-1'], [1, 'parts-tr-2']]), 2, '産出のカードが後に開花');
+  assert.equal(whiteAfterDone([[1, 'parts-tr-1'], [3, 'parts-tr-1'], [4, 'parts-tr-2']]), 4, '隣に産出のカードが2枚');
+});
+
+test('開花の呼応：呼応のカードどうしが隣でも、つながりの中で同じカードは1回だけ（くり返さない）', () => {
+  // 呼応A（0）・呼応B（1）・産出（2）：A の開花で B が動き、B が産出を動かす。B の開花でも産出が動く。産出は自分の開花と合わせて3回
+  assert.equal(whiteAfterDone([[0, 'parts-tr-2'], [1, 'parts-tr-2'], [2, 'parts-tr-1']]), 3);
+});

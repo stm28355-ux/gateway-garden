@@ -637,9 +637,11 @@ export function applyMut(cat, st, a) {
       const pl = needActing(st, p);
       if (pl.pending.length > HAND_LIMIT) fail(`置かずに持っておけるカードは${HAND_LIMIT}枚まで`);
       pl.status = 'activating';
-      const chain = newChain(pl);
       for (const inst of pl.garden) { // 読み方7：左上から右下へ
         if (!inst) continue;
+        // 読み方6：カードごとに呼応のつながりを分ける。庭の全カードを1つのつながりに入れると、
+        // 開花の呼応がどのカードも動かせなかった（0.20.1 で直した）
+        const chain = newChain(pl);
         pl.chains[chain].push(inst.uid);
         pl.queue.push(...effectTasks(cat, inst, 'activate', chain));
       }
