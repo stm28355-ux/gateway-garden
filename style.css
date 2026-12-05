@@ -26,6 +26,7 @@ h2 { font-size: 13px; margin: 10px 0 6px; color: var(--gold-hi); font-weight: 60
 .setup h1 { margin-bottom: 4px; color: var(--gold-hi); }
 .setup form { display: grid; gap: 10px; background: var(--panel); padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
 .setup fieldset { border: 1px solid var(--line); border-radius: 8px; }
+fieldset label.check { display: flex; align-items: center; gap: 6px; margin: 4px 0; } /* 世界の選択は縦一列（人の要望 2026-12-05） */
 .rules { margin-top: 16px; }
 .tabs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
 .tab.on { background: var(--gold); color: #1b2238; border-color: var(--gold); }
@@ -168,7 +169,19 @@ h2 { font-size: 13px; margin: 10px 0 6px; color: var(--gold-hi); font-weight: 60
 .board-slab .cell { background: rgba(255, 255, 255, .03); border: 1px solid rgba(201, 164, 90, .3); border-radius: 10px; }
 .board-slab .cell.empty { color: rgba(243, 234, 210, .4); }
 .a-garden .me-head { display: grid; gap: 2px; justify-content: start; margin-top: 2px; }
-.me-score { font-weight: 700; color: var(--gold-hi); }
+.me-score { font-weight: 700; color: var(--gold-hi); background: none; border: 1px dashed transparent; padding: 2px 6px; cursor: pointer; font: inherit; font-weight: 700; }
+.me-score:hover { border-color: var(--gold-hi); }
+/* 点の内わけ（2026-12-05） */
+.score-pool { max-width: 560px; }
+.score-list > p { font-size: 18px; margin: 4px 0 8px; }
+.score-group { margin: 8px 0; padding: 6px 10px; border-left: 4px solid var(--gold-hi); background: rgba(255,255,255,0.04); }
+.score-group.sg-end { border-left-color: #7cc77a; }
+.score-group.sg-goal { border-left-color: #6fa8e0; }
+.score-group.sg-bonus { border-left-color: #e0a05a; }
+.score-group h3 { margin: 2px 0 4px; font-size: 15px; }
+.score-group ul { list-style: none; margin: 0; padding: 0; }
+.score-group li { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
+button.link { background: none; border: none; color: inherit; font: inherit; text-decoration: underline dotted; cursor: pointer; padding: 0; min-height: 0; }
 
 .me-head { display: flex; justify-content: space-between; align-items: baseline; }
 .mana { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }

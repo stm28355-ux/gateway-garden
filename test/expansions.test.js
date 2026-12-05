@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildCatalog, createGame } from '../src/core/game.js';
+import { buildCatalog, createGame, scoreDetail, scoreOf } from '../src/core/game.js';
 import { GOALS, goalPool } from '../src/core/goals.js';
 import { playGame } from '../src/core/autoplay.js';
 import { baseCatalog } from './helpers.js';
@@ -46,4 +46,24 @@ test('目標札「世界の交わり」は拡張を混ぜたときだけ出る',
   assert.ok(!GOALS['world-cross'].check(cat, g), '6か所ではまだ（工程8 R2：7か所から）');
   g[8] = { uid: 7, id: ext, stage: 1 }; // 右下の拡張が、右と下の基本の札と隣り合う
   assert.ok(GOALS['world-cross'].check(cat, g), '8か所で満たす');
+});
+
+// 点の内わけ（2026-12-05）：どの拡張でも、途中も終わりも、内わけの合計が点と同じ。効果で得た点は出どころが分かる
+test('点の内わけ：合計が点と同じで、効果で得た点に出どころがある', () => {
+  for (const id of ['base', ...ids]) {
+    const cat = buildCatalog(id === 'base' ? [load('base')] : [load('base'), load(id)]);
+    for (let seed = 1; seed <= 4; seed++) {
+      const check = (st) => {
+        for (const pl of st.players) {
+          const lines = scoreDetail(cat, st, pl.index);
+          const sum = lines.reduce((a, l) => a + l.points, 0);
+          assert.equal(sum, scoreOf(cat, st, pl.index).total, `${id} seed ${seed}`);
+          const by = Object.values(pl.bonusBy ?? {}).reduce((a, n) => a + n, 0);
+          assert.equal(by, pl.bonus, `${id}：効果で得た点の出どころ`);
+        }
+      };
+      const { st } = playGame(cat, { players: 3, seed, onStep: check });
+      check(st);
+    }
+  }
 });

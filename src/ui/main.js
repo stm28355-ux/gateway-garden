@@ -1,6 +1,6 @@
 // 画面：1人で遊ぶ（CPU と）・部屋を作る・部屋に入る。ルールの処理は src/core、ゲームの相手は src/net/session.js。
 // 描くのは「自分から見た盤面」（session.view()）だけ。1人でも通信でも同じ描き方。
-import { buildCatalog, copiesFor, applyAction, pickOrder, autoPay, buyCost, growCost, limitOf, manaTotal, scoreOf, MAX_BUYS, HAND_LIMIT } from '../core/game.js';
+import { buildCatalog, copiesFor, applyAction, pickOrder, autoPay, buyCost, growCost, limitOf, manaTotal, scoreOf, scoreDetail, MAX_BUYS, HAND_LIMIT } from '../core/game.js';
 import { wantOf } from '../core/cpu.js';
 import { ELEMENTS, GROWTH } from '../core/schema.js';
 import { GOALS, GOAL_POINTS } from '../core/goals.js';
@@ -21,6 +21,7 @@ import { capture as fxCapture, play as fxPlay, isCalm, setCalm } from './fx.js';
 const memo = installMemo(); // 落書き（#6）。自分の画面だけに残る
 
 let logOpen = false;  // 右のふちの「できごと」
+let scoreOpen = null; // 点の内わけを開いている人（人の要望 2026-12-05）
 let rulesOpen = false; // 右のふちの「遊び方」（対戦中もルールと流れの図を見られる）
 let oppOpen = null;   // 上の帯で押した相手（詳しく見る）
 let poolOpen = false; // ゲーム中の「札の一覧」（#8）
@@ -82,9 +83,22 @@ const worldShort = (id) => expansions.find((e) => e.meta.id === id)?.meta.short 
 const makeCatalog = (ids) => buildCatalog(expansions.filter((e) => ids.includes(e.meta.id)));
 // 使う世界（基本セットも外せる。少なくとも1つ。工程8：拡張だけで遊べるように）
 const chosenExpansions = () => expansions.filter((e) => document.querySelector(`input[name="exp"][value="${e.meta.id}"]`)?.checked).map((e) => e.meta.id);
+// 前回選んだ世界を覚えておく（人の要望 2026-12-05）。覚えた後に増えた世界は、はじめは選んだ形にする
+function savedExpansions() {
+  const all = expansions.map((e) => e.meta.id);
+  let saved = null;
+  try { saved = JSON.parse(stored('gg-exps') ?? 'null'); } catch { /* 壊れていたら全部 */ }
+  if (!saved?.chosen) return all;
+  const ids = all.filter((id) => saved.chosen.includes(id) || !saved.known?.includes(id));
+  return ids.length ? ids : all;
+}
+function saveExpansions(ids) {
+  stored('gg-exps', JSON.stringify({ chosen: ids, known: expansions.map((e) => e.meta.id) }));
+}
 
 function renderSetup() {
-  const exps = expansions.map((e) => `<label class="check"><input type="checkbox" name="exp" value="${e.meta.id}" checked> ${esc(e.meta.name)}（${e.cards.length}種類・版 ${e.meta.version}）</label>`).join('');
+  const keep = savedExpansions();
+  const exps = expansions.map((e) => `<label class="check"><input type="checkbox" name="exp" value="${e.meta.id}" ${keep.includes(e.meta.id) ? 'checked' : ''}> ${esc(e.meta.name)}（${e.cards.length}種類・版 ${e.meta.version}）</label>`).join('');
   const name = esc(stored('gg-name') ?? 'あなた');
   const tab = (m, label) => `<button type="button" class="tab ${mode === m ? 'on' : ''}" data-mode="${m}">${label}</button>`;
   const rounds = '<label>長さ <select name="rounds"><option value="8" selected>ふつう（8ラウンド）</option><option value="6">短め（6ラウンド）</option></select></label>';
@@ -126,6 +140,7 @@ function renderSetup() {
       const seed = f.get('seed') ? Number(f.get('seed')) : Math.floor(Math.random() * 1e9);
       const ids = chosenExpansions();
       if (!ids.length) { busy = '使う世界を1つ以上選んでください。'; renderSetup(); return; }
+      saveExpansions(ids);
       busy = '';
       startSolo({ name: nm, n: Number(f.get('players')), rounds: Number(f.get('rounds')), seed, ids });
     } else if (mode === 'host') {
@@ -158,7 +173,7 @@ const versionsOf = (ids) => Object.fromEntries(expansions.filter((e) => ids.incl
 // TURN 優先（人の判断 2026-11-30）：Metered の TURN が使えるなら中継だけで、使えなければ TURN なしでつなぐ
 const openNet = (code, link) => openTrystero(code, { strategy: STRATEGY, ...(link.rtcConfig ? { rtcConfig: link.rtcConfig } : {}) });
 
-async function openRoom({ name, code, n = 3, rounds = 8, ids = expansions.map((e) => e.meta.id) }) {
+async function openRoom({ name, code, n = 3, rounds = 8, ids = savedExpansions() }) {
   busy = 'つないでいます…（TURN の中継が使えるか確かめています）';
   renderSetup();
   try {
@@ -565,9 +580,38 @@ function oppDetailHtml() {
   const s = scoreOf(cat, st, oppOpen);
   const note = st.phase === 'react' ? '<p class="muted">手入れフェーズ中は、このフェーズが始まった時の庭を見せています。</p>' : '';
   return `<div class="overlay" data-act="opp-close"><div class="pool opp-detail" data-stop>
-    <div class="pool-head"><h2>${esc(pl.name)}の庭　${s.total}点（★${s.stage}・実り${s.end}・お題${s.goals}）</h2><button data-act="opp-close">閉じる</button></div>
+    <div class="pool-head"><h2>${esc(pl.name)}の庭　${s.total}点（${scoreSummary(s)}）</h2><button data-act="opp-close">閉じる</button></div>
     ${note}<div class="mana">${manaRow(pl.mana)}${pl.pending.length ? `<span class="muted">手元のカード：${pl.pending.map((c) => `「${esc(defById(c.id).name)}」`).join('')}</span>` : ''}</div>
     <div class="board-slab">${gardenHtml(oppOpen)}</div>
+    ${scoreListHtml(oppOpen)}
+  </div></div>`;
+}
+
+// 点の内わけ（人の要望 2026-12-05）。実りは終わりに入る予定、★の点は終わりの★で決まる
+const scoreSummary = (s) => `★${s.stage}・効果${s.bonus}・実り${s.end}・お題${s.goals}`;
+const SCORE_KINDS = [
+  ['bonus', '効果で得た点', 'もう決まった点'],
+  ['goal', 'お題', 'もう決まった点'],
+  ['stage', 'カードの★の点', '今の★の点。終わりの★で決まる'],
+  ['end', '実り', '終わりに入る予定の点。庭が変わると変わる'],
+];
+function scoreListHtml(p) {
+  const lines = scoreDetail(cat, st, p);
+  const total = scoreOf(cat, st, p).total;
+  const groups = SCORE_KINDS.map(([k, title, note]) => {
+    const ls = lines.filter((l) => l.kind === k);
+    const sum = ls.reduce((a, l) => a + l.points, 0);
+    return `<div class="score-group sg-${k}"><h3>${title}　<b>${sum}点</b> <small class="muted">${st.phase === 'end' ? '決まった点' : note}</small></h3>
+      ${ls.length ? `<ul>${ls.map((l) => `<li><span>${esc(l.label)}</span><b>${l.points}点</b></li>`).join('')}</ul>` : '<p class="muted small">まだない</p>'}</div>`;
+  }).join('');
+  return `<div class="score-list"><p>合計 <b>${total}点</b></p>${groups}</div>`;
+}
+function scoreHtml() {
+  const pl = st.players[scoreOpen];
+  if (!pl) return '';
+  return `<div class="overlay" data-act="score-close"><div class="pool score-pool" data-stop>
+    <div class="pool-head"><h2>${esc(pl.name)}の点の内わけ</h2><button data-act="score-close">閉じる</button></div>
+    ${scoreListHtml(scoreOpen)}
   </div></div>`;
 }
 
@@ -599,10 +643,10 @@ function endHtml() {
   const reveal = !endRevealed;
   endRevealed = true;
   const sorted = [...st.result].sort((a, b) => a.rank - b.rank);
-  const rows = sorted.map((r, k) => `<tr class="${reveal ? 'reveal' : ''} ${r.rank === 1 ? 'first' : ''}" style="--d:${(sorted.length - 1 - k) * 0.45}s"><td>${r.rank === 1 ? '<span class="crown">♛</span>' : ''}${r.rank}位</td><td>${esc(nameOf(r.player))}${st.players[r.player].resigned ? '<small class="muted">（投了）</small>' : ''}</td><td>${r.stage}</td><td>${r.end}</td><td>${r.goals}</td><td><b>${r.total}</b></td><td>${r.stage3}</td><td>${st.players[r.player].discarded}</td></tr>`).join('');
+  const rows = sorted.map((r, k) => `<tr class="${reveal ? 'reveal' : ''} ${r.rank === 1 ? 'first' : ''}" style="--d:${(sorted.length - 1 - k) * 0.45}s"><td>${r.rank === 1 ? '<span class="crown">♛</span>' : ''}${r.rank}位</td><td>${esc(nameOf(r.player))}${st.players[r.player].resigned ? '<small class="muted">（投了）</small>' : ''}</td><td>${r.stage}</td><td>${r.bonus}</td><td>${r.end}</td><td>${r.goals}</td><td><b><button class="link" data-act="score" data-p="${r.player}" title="押すと内わけを見る">${r.total}</button></b></td><td>${r.stage3}</td><td>${st.players[r.player].discarded}</td></tr>`).join('');
   return `<div class="overlay"><div class="end">
     <h2>結果</h2>
-    <table><tr><th></th><th>名前</th><th>★の点</th><th>実り</th><th>お題カード</th><th>合計</th><th>★★★</th><th>捨てた魔素</th></tr>${rows}</table>
+    <table><tr><th></th><th>名前</th><th>★の点</th><th>効果</th><th>実り</th><th>お題カード</th><th>合計</th><th>★★★</th><th>捨てた魔素</th></tr>${rows}</table>
     <p>かかった時間：${mins} 分（${st.rounds}ラウンド）</p>
     ${session.record ? '<p class="muted">「記録をコピー」で、このゲームの操作と時間を文字にできます。チャットに貼ると、同じゲームをそのまま再現して調べられます。</p><button data-act="copy">記録をコピー</button>' : '<p class="muted">記録は部屋を作った人がコピーできます。</p>'}
     ${endButtons()}
@@ -651,7 +695,7 @@ function render() {
       <section class="sec a-goals"><h2 class="sec-title">お題カード</h2><div class="goals">${goalsHtml()}</div></section>
       <section class="sec a-garden mine">
         <h2 class="sec-title">${esc(pl.name)}の庭</h2>
-        <div class="me-head"><span class="me-score">${me.total}点（★${me.stage}・実り${me.end}・お題${me.goals}）</span><span class="mana big">${manaRow(pl.mana)}<span class="muted">上限 ${limitOf(cat, pl)}・合計 ${manaTotal(pl.mana)}</span></span></div>
+        <div class="me-head"><button class="me-score" data-act="score" data-p="${ME}" title="押すと、何で得た点か・得る予定の点かを見る">${me.total}点（${scoreSummary(me)}）</button><span class="mana big">${manaRow(pl.mana)}<span class="muted">上限 ${limitOf(cat, pl)}・合計 ${manaTotal(pl.mana)}</span></span></div>
         <div class="board-slab">${gardenHtml(ME)}</div>
       </section>
       <section class="sec a-action"><h2 class="sec-title">あなたのすること</h2><div class="panel">${shownError ? `<p class="error">${esc(shownError)}</p>` : ''}${actionPanel()}</div></section>
@@ -669,6 +713,7 @@ function render() {
   ${endHtml()}
   ${poolOpen ? poolHtml() : ''}
   ${logOpen ? logHtml() : ''}
+  ${scoreOpen !== null ? scoreHtml() : ''}
   ${rulesOpen ? `<div class="overlay" data-act="rules-close"><div class="pool rules-pop" data-stop><div class="pool-head"><h2>遊び方</h2><button data-act="rules-close">閉じる</button></div>${rulesHtml()}</div></div>` : ''}
   ${oppOpen !== null ? oppDetailHtml() : ''}`;
   fxPlay(lastView, st, ME, fxBefore, { pickOrder });
@@ -694,6 +739,7 @@ app.addEventListener('change', (ev) => {
     if (k === 'exp') {
       const ids = expansions.map((e) => e.meta.id).filter((id) => app.querySelector(`[data-room="exp"][value="${id}"]`)?.checked);
       if (!ids.length) return render(); // 少なくとも1つ
+      saveExpansions(ids);
       room.setSettings({ expansions: ids, versions: versionsOf(ids) });
     } else room.setSettings({ [k]: Number(ev.target.value) });
     return;
@@ -817,6 +863,8 @@ app.addEventListener('click', async (ev) => {
     case 'resign': return resign();
     case 'pool': poolOpen = true; break;
     case 'log-open': logOpen = true; break;
+    case 'score': scoreOpen = Number(d.p); break;
+    case 'score-close': if (ev.target.closest('[data-stop]') && !ev.target.closest('button')) return; scoreOpen = null; break;
     case 'rules-open': rulesOpen = true; break;
     case 'rules-close': if (ev.target.closest('[data-stop]') && !ev.target.closest('button')) return; rulesOpen = false; break;
     case 'log-close': if (ev.target.closest('[data-stop]') && !ev.target.closest('button')) return; logOpen = false; break;
