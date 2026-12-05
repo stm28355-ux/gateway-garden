@@ -171,7 +171,7 @@ export function createGame(cat, { players, rounds = 8, seed = 1, copies = copies
       index: i, name: p.name, cpu: p.cpu ?? null,
       mana: emptyMana(), garden: Array(9).fill(null), pending: [],
       status: 'waiting', queue: [], choice: null, used: [], chains: {}, chainNext: 0, groupNext: 0, history: [],
-      bonus: 0, discarded: 0,
+      bonus: 0, bonusBy: {}, discarded: 0,
     })),
     deck: [], market: [], bundles: [], discardPile: [], goals: [], claims: {}, result: null,
   };
@@ -212,6 +212,44 @@ export function scoreOf(cat, st, p) {
     goals += goalPointsOf(list, mine.round);
   }
   return { stage, end, goals, bonus: pl.bonus, total: stage + end + goals + pl.bonus, stage3 };
+}
+
+// 点の内わけ（人の要望 2026-12-05：何で得た・得る予定の点か分かるように）。合計は scoreOf と同じ
+// kind：stage（今の★の点。終わりの★で決まる）・end（実り。終わりに入る予定）・bonus（効果で得た点。もう決まり）・goal（お題）
+export function scoreDetail(cat, st, p) {
+  const pl = st.players[p];
+  const lines = [];
+  pl.garden.forEach((inst, cell) => {
+    if (!inst) return;
+    const d = defOf(cat, inst);
+    const pts = stageOf(cat, inst).points ?? 0;
+    if (pts) lines.push({ kind: 'stage', label: `${d.name}（${'★'.repeat(inst.stage)}）`, points: pts });
+    let end = 0;
+    for (const e of effectsOf(cat, inst)) {
+      if (e.when !== 'end' || !condOk(cat, pl, cell, e)) continue;
+      if (e.do === 'score') end += e.amount * multOf(cat, pl, cell, e);
+      if (e.do === 'hoard') end += Math.floor(manaTotal(pl.mana) / e.every) * e.amount * multOf(cat, pl, cell, e);
+    }
+    if (end) lines.push({ kind: 'end', label: `${d.name}の実り`, points: end });
+  });
+  const known = Object.values(pl.bonusBy ?? {}).reduce((a, b) => a + b, 0);
+  for (const [label, points] of Object.entries(pl.bonusBy ?? {})) if (points) lines.push({ kind: 'bonus', label, points });
+  if (pl.bonus - known) lines.push({ kind: 'bonus', label: 'カードの効果', points: pl.bonus - known }); // 記録の前に得た分（古い保存など）
+  for (const g of st.goals) {
+    const list = st.claims[g];
+    const mine = list.find((x) => x.player === p);
+    if (!mine) continue;
+    const rounds = [...new Set(list.map((x) => x.round))].sort((a, b) => a - b);
+    lines.push({ kind: 'goal', label: `お題「${GOALS[g]?.name ?? g}」（${rounds.indexOf(mine.round) + 1}位）`, points: goalPointsOf(list, mine.round) });
+  }
+  return lines;
+}
+
+// 効果で得た点を、出どころ（カードの名前）ごとに覚える
+function addBonus(pl, label, n) {
+  if (!n) return;
+  pl.bonus += n;
+  (pl.bonusBy ??= {})[label] = (pl.bonusBy[label] ?? 0) + n;
 }
 
 function finish(cat, st) {
@@ -290,7 +328,7 @@ function runEffect(cat, st, pl, task) {
       break;
     }
     case 'score':
-      if (eff.when !== 'end') pl.bonus += n;
+      if (eff.when !== 'end') addBonus(pl, defOf(cat, inst).name, n);
       break;
     case 'move':
       pl.queue.unshift({ t: 'move', uid: inst.uid, area: eff.area, filter: eff.filter });
@@ -303,7 +341,7 @@ function runEffect(cat, st, pl, task) {
       break;
     case 'evolve': // 進化：このカードを決まった別のカードに替える。★1に戻る。amount があれば、その点を得る
       pl.garden[cell] = { uid: st.uidNext++, id: eff.into, stage: 1 };
-      if (eff.amount) pl.bonus += eff.amount;
+      if (eff.amount) addBonus(pl, `${defOf(cat, inst).name}の進化`, eff.amount);
       break;
     case 'fuse': // 融合：範囲のカード1枚まで（選ぶ）を溶かし、溶かしたら、そのカードの★の数だけこのカードを育てる（★★★を超える分は1つ1点）
       pl.queue.unshift({ t: 'fuse', uid: inst.uid, area: eff.area, filter: eff.filter, chain: task.chain });
@@ -412,7 +450,7 @@ function resolveChoice(cat, st, pl, value) {
       pl.choice = null;
       let left = stars;
       if (self >= 0) for (; left > 0 && pl.garden[self].stage < 3; left--) raiseStage(cat, pl, self, ch.chain);
-      pl.bonus += left; // 育ちきれない分（★★★を超える分）は1つにつき1点
+      addBonus(pl, `${defOf(cat, pl.garden[self] ?? { id: '' })?.name ?? 'カード'}の溶解`, left); // 育ちきれない分（★★★を超える分）は1つにつき1点
       return;
     }
     case 'move':
